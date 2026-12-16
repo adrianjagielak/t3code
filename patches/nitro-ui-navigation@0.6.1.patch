@@ -1193,10 +1193,10 @@ index 0000000000000000000000000000000000000000..db3ce08d970a309c2c86bd2cd7635315
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/DockedTabBar.kt b/android/src/main/java/com/margelo/nitro/navigation/DockedTabBar.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..20c218dd66c8c73a53a75b0acf627d16db7c4c56
+index 0000000000000000000000000000000000000000..f249f10e8caf88c8b4bdd71c010ef6e597daad1b
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/DockedTabBar.kt
-@@ -0,0 +1,600 @@
+@@ -0,0 +1,606 @@
 +package com.margelo.nitro.navigation
 +
 +import android.animation.ValueAnimator
@@ -1483,9 +1483,15 @@ index 0000000000000000000000000000000000000000..20c218dd66c8c73a53a75b0acf627d16
 +    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
 +  }
 +
++  private var laidOutWidth = -1
++
 +  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
 +    super.onLayout(changed, left, top, right, bottom)
-+    if (pillAnimator?.isRunning != true) snapPill()
++    // A bar that moves between the sidebar and the bottom edge changes width mid-switch, and a pill
++    // still sliding to the old slots would stop beside its tab.
++    val resized = laidOutWidth != right - left
++    laidOutWidth = right - left
++    if (resized || pillAnimator?.isRunning != true) snapPill()
 +  }
 +
 +  // The selected and pressed pills in bar coordinates; slots clip their icons against this.
