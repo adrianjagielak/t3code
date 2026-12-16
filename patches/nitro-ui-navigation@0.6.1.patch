@@ -821,10 +821,10 @@ index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d8
      tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..0ef6464cc20deb7d3ab7323a7d0a5798360858f8
+index 0000000000000000000000000000000000000000..db3ce08d970a309c2c86bd2cd7635315b85f43e6
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
-@@ -0,0 +1,378 @@
+@@ -0,0 +1,366 @@
 +package com.margelo.nitro.navigation
 +
 +import android.content.Context
@@ -901,7 +901,7 @@ index 0000000000000000000000000000000000000000..0ef6464cc20deb7d3ab7323a7d0a5798
 +
 +  private var explicitPalette: Palette? = null
 +
-+  private data class SplitMetrics(
++  internal data class SplitMetrics(
 +    val view: java.lang.ref.WeakReference<android.view.View>,
 +    val expanded: Boolean,
 +    val sidebarWidthPx: Int,
@@ -910,26 +910,17 @@ index 0000000000000000000000000000000000000000..0ef6464cc20deb7d3ab7323a7d0a5798
 +
 +  private val splits = WeakHashMap<Any, SplitMetrics>()
 +
-+  @Volatile
-+  private var lastKnownSidebarWidthPx: Int = 0
-+
-+  val activeSplitExpanded: Boolean
-+    get() = activeSplit()?.expanded ?: false
-+
-+  val activeSplitSidebarWidthPx: Int
-+    get() = activeSplit()?.sidebarWidthPx?.takeIf { it > 0 } ?: lastKnownSidebarWidthPx
-+
-+  val activeSplitSidebarVisible: Boolean
-+    get() = activeSplit()?.sidebarVisible ?: true
-+
-+  private fun activeSplit(): SplitMetrics? {
++  /** The split inside [root], such as a tab's, preferring one shown beside its detail. */
++  internal fun splitWithin(root: View): SplitMetrics? {
 +    var fallback: SplitMetrics? = null
 +    for (entry in splits.values) {
-+      val v = entry.view.get() ?: continue
-+      if (v.isAttachedToWindow && v.isShown) {
-+        if (entry.expanded) return entry
-+        if (fallback == null) fallback = entry
-+      }
++      val view = entry.view.get() ?: continue
++      if (!view.isAttachedToWindow) continue
++      var parent: Any? = view
++      while (parent != null && parent !== root) parent = (parent as? View)?.parent
++      if (parent == null) continue
++      if (entry.expanded) return entry
++      if (fallback == null) fallback = entry
 +    }
 +    return fallback
 +  }
@@ -1096,9 +1087,6 @@ index 0000000000000000000000000000000000000000..0ef6464cc20deb7d3ab7323a7d0a5798
 +        return
 +      }
 +      splits[owner] = SplitMetrics(java.lang.ref.WeakReference(view), expanded, sidebarWidthPx, sidebarVisible)
-+      if (expanded && sidebarWidthPx > 0) {
-+        lastKnownSidebarWidthPx = sidebarWidthPx
-+      }
 +    }
 +    notifySplitListeners()
 +  }
@@ -2961,7 +2949,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
        val content = FragmentContainerView(AndroidHost.context)
        content.id = View.generateViewId()
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..d8bfc688f6d46b152f7bb6fd4410080c4ededbc7 100644
+index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..f899f87d6aaa87a9cf950bd47e89d35da93c0ed1 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 @@ -1,27 +1,60 @@
@@ -3281,7 +3269,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..d8bfc688f6d46b152f7bb6fd4410080c
    }
  
    override fun onActivityDetached() {
-@@ -181,29 +381,214 @@ private constructor(
+@@ -181,29 +381,216 @@ private constructor(
    }
  
    private fun updateMenu() {
@@ -3334,11 +3322,13 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..d8bfc688f6d46b152f7bb6fd4410080c
 +    // Wide, a split showing its sidebar beside the detail takes the bar at the bottom of that
 +    // sidebar, like iOS's tab bar in the sidebar column, and the bar leaves with the sidebar.
 +    // Everywhere else it docks across the bottom, stepping aside for the keyboard and a search.
-+    val splitExpanded = wide && AndroidNavigationChrome.activeSplitExpanded
-+    val inSidebar = splitExpanded && AndroidNavigationChrome.activeSplitSidebarVisible
++    // Only the selected tab's split counts: the tab it leaves keeps drawing while it fades out.
++    val split = screens.getOrNull(selected)?.fragment?.view?.let(AndroidNavigationChrome::splitWithin)
++    val splitExpanded = wide && split?.expanded == true
++    val inSidebar = splitExpanded && split?.sidebarVisible == true
 +    val showDockedBar = !hidden && (inSidebar || (!splitExpanded && !imeVisible && !searching))
 +    placeBar(inSidebar && showDockedBar)
-+    val sidebarPx = AndroidNavigationChrome.activeSplitSidebarWidthPx
++    val sidebarPx = split?.sidebarWidthPx ?: 0
 +    val gutter = dp(CARD_GUTTER_DP)
 +    val barHeight = dp(DockedTabBar.BAR_HEIGHT_DP) + insetBottom
 +    val cardLeft = insetLeft + gutter
@@ -3514,7 +3504,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..d8bfc688f6d46b152f7bb6fd4410080c
    }
  
    private fun updateScreens() {
-@@ -216,6 +601,12 @@ private constructor(
+@@ -216,6 +603,12 @@ private constructor(
      val active = screens.getOrNull(selected)?.fragment
      val transaction = manager.beginTransaction()
      transaction.setReorderingAllowed(true)
@@ -3527,7 +3517,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..d8bfc688f6d46b152f7bb6fd4410080c
      for (fragment in manager.fragments) {
        if (fragment.id == content.id && fragment !in expected) transaction.remove(fragment)
      }
-@@ -231,45 +622,352 @@ private constructor(
+@@ -231,45 +624,352 @@ private constructor(
      }
      transaction.setPrimaryNavigationFragment(active)
      transaction.commitNow()
